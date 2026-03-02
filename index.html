@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Study Tracker Pro</title>
+    
+    <link rel="manifest" href="./manifest.json">
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <meta name="theme-color" content="#4338ca">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="MedTracker">
+    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/3303/3303125.png">
+    <link rel="icon" type="image/png" href="https://cdn-icons-png.flaticon.com/512/3303/3303125.png">
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Noto+Sans+Arabic:wght@400;700;900&display=swap');
+        body {
+            font-family: 'Noto Sans Arabic', 'Plus Jakarta Sans', sans-serif;
+            background-color: #f8fafc;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            overflow-x: hidden;
+            padding-bottom: env(safe-area-inset-bottom);
+        }
+        .animate-in { animation: fadeIn 0.2s ease-out forwards; }
+        .zoom-in { animation: zoomIn 0.2s ease-out forwards; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes zoomIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+        @keyframes slideInFromTop { from { opacity: 0; transform: translateY(-20px); } to { opacity: 1; transform: translateY(0); } }
+        .slide-in-from-top-6 { animation: slideInFromTop 0.3s ease-out forwards; }
+        
+        ::-webkit-scrollbar { display: none; }
+        * { scrollbar-width: none; }
+        .custom-scrollbar::-webkit-scrollbar { display: block; width: 6px; height: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 10px; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        const { useState, useEffect, useMemo, useRef } = React;
+
+        // -------------------------------------------------------------------
+        // 🚀 SMART ICON COMPONENT 
+        // -------------------------------------------------------------------
+        const Icon = ({ name, className, size = 24, onClick }) => {
+            const spanRef = useRef(null);
+            useEffect(() => {
+                if (spanRef.current && window.lucide) {
+                    spanRef.current.innerHTML = `<i data-lucide="${name}" class="${className || ''}" style="width: ${size}px; height: ${size}px; stroke-width: ${className?.includes('strokeWidth') ? className.match(/strokeWidth-\[?(\d+)\]?/)[1] : 2}px;"></i>`;
+                    window.lucide.createIcons({ root: spanRef.current });
+                }
+            }, [name, className, size]);
+            return <span ref={spanRef} onClick={onClick} style={{ display: 'inline-flex', cursor: onClick ? 'pointer' : 'default', alignItems: 'center', justifyContent: 'center' }}></span>;
+        };
+
+        const App = () => {
+            const [items, setItems] = useState([]);
+            const [activePhase, setActivePhase] = useState('basic'); // 'basic' or 'clinical'
+            const [isAdding, setIsAdding] = useState(false);
+            const [activeDetail, setActiveDetail] = useState(null);
+            const [isFullScreen, setIsFullScreen] = useState(false);
+            const [isEditing, setIsEditing] = useState(false);
+            
+            // Timer State
+            const [timerSeconds, setTimerSeconds] = useState(0);
+            const [isTimerRunning, setIsTimerRunning] = useState(false);
+            const [timerInput, setTimerInput] = useState(60); // Default 60 mins
+
+            // Edit State (for the modal)
+            const [editData, setEditData] = useState(null);
+
+            // Form State for new items
+            const [formData, setFormData] = useState({
+                title: '',
+                category: '', 
+                date: new Date().toISOString().split('T')[0],
+                efficiency: 3,
+                isSolid: false,
+                source: '',
+                notes: '',
+                attachment: null
+            });
+
+            // Load data
+            useEffect(() => {
+                const saved = localStorage.getItem('unified_med_tracker_v2');
+                if (saved) {
+                    setItems(JSON.parse(saved));
+                }
+            }, []);
+
+            // Save data
+            useEffect(() => {
+                try {
+                    localStorage.setItem('unified_med_tracker_v2', JSON.stringify(items));
+                } catch(e) {
+                    console.error("Storage limit reached", e);
+                    alert("المساحة ممتلئة! يرجى مسح بعض الملفات المرفقة القديمة.");
+                }
+            }, [items]);
+
+            // Timer Logic
+            useEffect(() => {
+                let interval = null;
+                if (isTimerRunning && timerSeconds > 0) {
+                    interval = setInterval(() => {
+                        setTimerSeconds((prev) => prev - 1);
+                    }, 1000);
+                } else if (timerSeconds === 0) {
+                    setIsTimerRunning(false);
+                    clearInterval(interval);
+                }
+                return () => clearInterval(interval);
+            }, [isTimerRunning, timerSeconds]);
+
+            const startTimer = () => {
+                if (timerSeconds === 0) setTimerSeconds(timerInput * 60);
+                setIsTimerRunning(true);
+            };
+
+            const formatTime = (seconds) => {
+                const h = Math.floor(seconds / 3600);
+                const m = Math.floor((seconds % 3600) / 60);
+                const s = seconds % 60;
+                return `${h > 0 ? h + ':' : ''}${m < 10 ? '0' + m : m}:${s < 10 ? '0' + s : s}`;
+            };
+
+            const handleFileChange = (e, isEdit = false) => {
+                const file = e.target.files[0];
+                if (!file) return;
+
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    const fileObj = {
+                        name: file.name,
+                        type: file.type,
+                        content: event.target.result,
+                        size: (file.size / 1024).toFixed(1) + ' KB'
+                    };
+                    if (isEdit) {
+                        setEditData({ ...editData, attachment: fileObj });
+                    } else {
+                        setFormData({ ...formData, attachment: fileObj });
+                    }
+                };
+
+                if (file.type === 'text/plain' || file.type === 'text/html' || file.name.endsWith('.txt')) {
+                    reader.readAsText(file);
+                } else {
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            const addItem = (e) => {
+                e.preventDefault();
+                if (!formData.title || !formData.category) return;
+                
+                const newItem = { 
+                    ...formData, 
+                    id: Date.now(),
+                    phase: activePhase 
+                };
+                
+                setItems([newItem, ...items]);
+                resetForm();
+                setIsAdding(false);
+            };
+
+            const saveEdit = () => {
+                setItems(items.map(item => item.id === editData.id ? editData : item));
+                setActiveDetail(editData);
+                setIsEditing(false);
+            };
+
+            const resetForm = () => {
+                setFormData({
+                    title: '',
+                    category: '',
+                    date: new Date().toISOString().split('T')[0],
+                    efficiency: 3,
+                    isSolid: false,
+                    source: activePhase === 'basic' ? 'UWorld Block 4' : 'UWorld Step 2',
+                    notes: '',
+                    attachment: null
+                });
+            };
+
+            const deleteItem = (id) => {
+                if (confirm("هل أنت متأكد من مسح هذا السجل؟")) {
+                    setItems(items.filter(t => t.id !== id));
+                    if (activeDetail && activeDetail.id === id) setActiveDetail(null);
+                }
+            };
+
+            const toggleSolid = (id) => {
+                setItems(items.map(t => t.id === id ? { ...t, isSolid: !t.isSolid } : t));
+            };
+
+            const getDaysDiff = (dateStr) => {
+                const itemDate = new Date(dateStr);
+                const today = new Date();
+                today.setHours(0, 0, 0, 0);
+                itemDate.setHours(0, 0, 0, 0);
+                const diffTime = today - itemDate;
+                return Math.floor(diffTime / (1000 * 60 * 60 * 24));
+            };
+
+            const filteredItems = useMemo(() => {
+                return items.filter(item => item.phase === activePhase);
+            }, [items, activePhase]);
+
+            const sections = useMemo(() => {
+                return {
+                    today: filteredItems.filter(t => !t.isSolid && getDaysDiff(t.date) <= 1),
+                    week: filteredItems.filter(t => !t.isSolid && getDaysDiff(t.date) > 1 && getDaysDiff(t.date) <= 7),
+                    later: filteredItems.filter(t => !t.isSolid && getDaysDiff(t.date) > 7),
+                    solid: filteredItems.filter(t => t.isSolid)
+                };
+            }, [filteredItems]);
+
+            const renderFilePreview = (file) => {
+                if (!file) return null;
+                if (file.type.startsWith('image/')) {
+                    return <img src={file.content} alt={file.name} className="max-w-full h-auto rounded-xl shadow-sm border mx-auto" />;
+                }
+                if (file.type === 'text/html' || file.name.endsWith('.html')) {
+                    return <iframe srcDoc={file.content} className="w-full h-[600px] border rounded-xl bg-white" title="HTML Preview" />;
+                }
+                if (file.type === 'text/plain' || (typeof file.content === 'string' && !file.content.startsWith('data:'))) {
+                    return <pre className="whitespace-pre-wrap font-mono text-sm bg-white p-6 rounded-xl border shadow-inner text-slate-700">{file.content}</pre>;
+                }
+                return (
+                    <div className="flex flex-col items-center justify-center py-12 bg-white rounded-2xl border-2 border-dashed border-slate-200">
+                        <Icon name="file" size={48} className="text-slate-300 mb-4" />
+                        <p className="text-slate-600 mb-4 font-bold">{file.name}</p>
+                        <a href={file.content} download={file.name} className="flex items-center gap-2 px-6 py-3 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700 transition">
+                            <Icon name="download" size={18} /> تحميل الملف
+                        </a>
+                    </div>
+                );
+            };
+
+            return (
+                <div className="min-h-screen bg-[#f8fafc] text-slate-900 font-sans pb-20" dir="rtl">
+                    {/* Header & Nav */}
+                    <header className={`transition-colors duration-500 shadow-xl sticky top-0 z-30 ${activePhase === 'basic' ? 'bg-indigo-800' : 'bg-teal-800'}`}>
+                        <div className="max-w-7xl mx-auto px-4 md:px-6 py-3">
+                            <div className="flex flex-col lg:flex-row justify-between items-center gap-4">
+                                
+                                {/* Branding */}
+                                <div className="flex items-center gap-3">
+                                    <div className="bg-white/10 p-2 rounded-xl backdrop-blur-md border border-white/20">
+                                        {activePhase === 'basic' ? <Icon name="book-open" size={22} className="text-white" /> : <Icon name="stethoscope" size={22} className="text-white" />}
+                                    </div>
+                                    <h1 className="text-lg md:text-xl font-black text-white tracking-tight">STUDY TRACKER PRO</h1>
+                                </div>
+
+                                {/* Global Study Timer */}
+                                <div className="flex items-center gap-3 bg-black/30 p-2 rounded-2xl border border-white/10 backdrop-blur-sm">
+                                    <div className={`text-xl font-mono font-bold px-3 ${timerSeconds < 60 && timerSeconds > 0 ? 'text-red-400 animate-pulse' : 'text-white'}`}>
+                                        {formatTime(timerSeconds)}
+                                    </div>
+                                    {!isTimerRunning ? (
+                                        <div className="flex items-center gap-2">
+                                            <input 
+                                                type="number" 
+                                                value={timerInput} 
+                                                onChange={(e) => setTimerInput(e.target.value)}
+                                                className="w-12 bg-white/10 border-none text-white text-center rounded-lg text-sm font-bold focus:ring-0"
+                                            />
+                                            <button onClick={startTimer} className="p-2 bg-emerald-500 text-white rounded-lg hover:bg-emerald-600 transition">
+                                                <Icon name="play" size={16} className="fill-white" />
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <button onClick={() => setIsTimerRunning(false)} className="p-2 bg-amber-500 text-white rounded-lg hover:bg-amber-600 transition">
+                                            <Icon name="pause" size={16} className="fill-white" />
+                                        </button>
+                                    )}
+                                    <button onClick={() => { setTimerSeconds(0); setIsTimerRunning(false); }} className="p-2 text-white/60 hover:text-white">
+                                        <Icon name="rotate-ccw" size={16} />
+                                    </button>
+                                </div>
+                                
+                                {/* Phase Tabs */}
+                                <div className="flex bg-black/20 p-1 rounded-xl">
+                                    <button 
+                                        onClick={() => { setActivePhase('basic'); setIsAdding(false); resetForm(); }}
+                                        className={`px-4 py-1.5 rounded-lg font-bold text-xs transition-all ${activePhase === 'basic' ? 'bg-white text-indigo-800 shadow-lg' : 'text-white/70 hover:text-white'}`}
+                                    >المرحلة الأساسية</button>
+                                    <button 
+                                        onClick={() => { setActivePhase('clinical'); setIsAdding(false); resetForm(); }}
+                                        className={`px-4 py-1.5 rounded-lg font-bold text-xs transition-all ${activePhase === 'clinical' ? 'bg-white text-teal-800 shadow-lg' : 'text-white/70 hover:text-white'}`}
+                                    >المرحلة الإكلينيكية</button>
+                                </div>
+
+                                <button 
+                                    onClick={() => setIsAdding(!isAdding)}
+                                    className="bg-white text-slate-900 px-6 py-2 rounded-xl font-black text-xs uppercase hover:shadow-2xl transition active:scale-95 border-b-4 border-slate-200"
+                                >
+                                    {isAdding ? <Icon name="x" size={18} className="inline-block align-text-bottom ml-1" /> : <Icon name="plus" size={18} className="inline-block align-text-bottom ml-1" />}
+                                    {isAdding ? 'إغلاق' : 'إضافة بلوك'}
+                                </button>
+                            </div>
+                        </div>
+                    </header>
+
+                    <main className="max-w-7xl mx-auto p-4 md:p-6">
+                        
+                        {/* Creation Form */}
+                        {isAdding && (
+                            <div className="bg-white rounded-[2.5rem] p-8 mb-10 shadow-2xl border-2 border-slate-100 animate-in slide-in-from-top-6 duration-500">
+                                <h2 className={`text-xl font-black mb-8 flex items-center gap-2 ${activePhase === 'basic' ? 'text-indigo-700' : 'text-teal-700'}`}>
+                                    <Icon name="plus" size={24} className="strokeWidth-[3]" /> تسجيل بيانات جديدة
+                                </h2>
+                                <form onSubmit={addItem} className="space-y-8">
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                                        <div className="space-y-2">
+                                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">العنوان</label>
+                                            <input 
+                                                type="text" 
+                                                placeholder={activePhase === 'basic' ? "مثال: Renal Physiology Block 1" : "مثال: Acute Appendicitis"}
+                                                className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl focus:border-indigo-500 outline-none font-bold shadow-inner"
+                                                value={formData.title}
+                                                onChange={(e) => setFormData({...formData, title: e.target.value})}
+                                                required
+                                            />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">السيستم / التخصص</label>
+                                            <input 
+                                                type="text" 
+                                                placeholder={activePhase === 'basic' ? "مثال: CVS, CNS..." : "مثال: Surgery, Peds..."}
+                                                className={`w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl focus:border-indigo-500 outline-none font-bold shadow-inner ${activePhase === 'basic' ? 'text-indigo-600' : 'text-teal-600'}`}
+                                                value={formData.category}
+                                                onChange={(e) => setFormData({...formData, category: e.target.value})}
+                                                required
+                                            />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">تاريخ الحل</label>
+                                            <input 
+                                                type="date" 
+                                                className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl focus:border-indigo-500 outline-none font-mono"
+                                                value={formData.date}
+                                                onChange={(e) => setFormData({...formData, date: e.target.value})}
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                                        <div className="space-y-2">
+                                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">المصدر</label>
+                                            <input 
+                                                type="text"
+                                                placeholder="UWorld, Amboss..."
+                                                className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl focus:border-indigo-500 outline-none"
+                                                value={formData.source}
+                                                onChange={(e) => setFormData({...formData, source: e.target.value})}
+                                            />
+                                        </div>
+                                        
+                                        <div className="space-y-2">
+                                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">المرفقات</label>
+                                            <input type="file" id="file-create" className="hidden" onChange={(e) => handleFileChange(e, false)} />
+                                            <label htmlFor="file-create" className="flex items-center gap-3 p-4 bg-slate-50 border-2 border-dashed border-slate-200 rounded-2xl cursor-pointer hover:bg-slate-100 transition truncate">
+                                                <Icon name="paperclip" size={20} className="text-slate-400" />
+                                                <span className="text-sm font-bold text-slate-500 truncate">{formData.attachment ? formData.attachment.name : 'ارفق ملفاً...'}</span>
+                                            </label>
+                                        </div>
+
+                                        <div className="space-y-2">
+                                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">التمكن</label>
+                                            <div className="h-[60px] flex items-center justify-center bg-slate-50 border-2 border-slate-100 rounded-2xl">
+                                                <div className="flex gap-3">
+                                                    {[1, 2, 3, 4, 5].map((s) => (
+                                                        <Icon
+                                                            key={s}
+                                                            name="star"
+                                                            size={28}
+                                                            className={`${s <= formData.efficiency ? 'fill-amber-400 text-amber-400' : 'text-slate-200'} cursor-pointer hover:scale-125 transition`}
+                                                            onClick={() => setFormData({...formData, efficiency: s})}
+                                                        />
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Notes Area */}
+                                    <div className="space-y-2">
+                                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1 flex items-center gap-1">
+                                            <Icon name="sticky-note" size={12} /> الملاحظات
+                                        </label>
+                                        <textarea 
+                                            placeholder="اكتب ملاحظاتك الدراسية هنا..."
+                                            className="w-full p-6 bg-slate-50 border-2 border-slate-100 rounded-3xl focus:border-indigo-500 outline-none h-32 resize-none font-medium text-lg custom-scrollbar"
+                                            value={formData.notes}
+                                            onChange={(e) => setFormData({...formData, notes: e.target.value})}
+                                        ></textarea>
+                                    </div>
+
+                                    <div className="flex justify-end pt-4 gap-4 border-t-2 border-slate-50">
+                                        <button type="button" onClick={() => setIsAdding(false)} className="px-8 py-4 font-black text-slate-400 uppercase text-xs tracking-widest">إلغاء</button>
+                                        <button type="submit" className={`px-16 py-4 text-white rounded-2xl font-black uppercase text-xs tracking-widest shadow-2xl transition active:scale-95 ${activePhase === 'basic' ? 'bg-indigo-600 shadow-indigo-100 hover:bg-indigo-700' : 'bg-teal-600 shadow-teal-100 hover:bg-teal-700'}`}>حفظ البيانات</button>
+                                    </div>
+                                </form>
+                            </div>
+                        )}
+
+                        {/* Dynamic Sections Grid */}
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mb-16">
+                            <Section title="مراجعة الغد/اليوم (تلقائي)" color={activePhase === 'basic' ? 'orange' : 'amber'} items={sections.today} onOpen={(i) => { setActiveDetail(i); setEditData(i); }} onSolid={toggleSolid} onDelete={deleteItem} activePhase={activePhase} />
+                            <Section title="مراجعة الأسبوع" color={activePhase === 'basic' ? 'emerald' : 'cyan'} items={sections.week} onOpen={(i) => { setActiveDetail(i); setEditData(i); }} onSolid={toggleSolid} onDelete={deleteItem} activePhase={activePhase} />
+                            <Section title={activePhase === 'basic' ? "مرحلة Anki" : "مرحلة الاستقرار"} color={activePhase === 'basic' ? 'indigo' : 'teal'} items={sections.later} onOpen={(i) => { setActiveDetail(i); setEditData(i); }} onSolid={toggleSolid} onDelete={deleteItem} activePhase={activePhase} />
+                        </div>
+
+                        {/* Master Log Table */}
+                        <div className="bg-white rounded-[3rem] shadow-sm border-2 border-slate-100 overflow-hidden">
+                            <div className="p-8 border-b-2 border-slate-50 flex justify-between items-center bg-slate-50/30">
+                                <h3 className="font-black text-slate-800 text-lg flex items-center gap-3">
+                                    <Icon name="briefcase" size={24} className={activePhase === 'basic' ? 'text-indigo-600' : 'text-teal-600'} /> 
+                                    السجل الشامل للمرحلة
+                                </h3>
+                                <div className="text-[10px] font-black text-slate-400 tracking-widest uppercase">تاريخ اليوم: {new Date().toLocaleDateString()}</div>
+                            </div>
+                            <div className="overflow-x-auto custom-scrollbar">
+                                <table className="w-full text-right text-sm whitespace-nowrap">
+                                    <thead className="bg-slate-50/50 text-slate-400 font-black border-b-2 border-slate-50 uppercase tracking-tighter">
+                                        <tr>
+                                            <th className="p-6">الموضوع</th>
+                                            <th className="p-6">النظام</th>
+                                            <th className="p-6 text-center">المحتوى</th>
+                                            <th className="p-6 text-center">الكفاءة</th>
+                                            <th className="p-6 text-center">الحالة</th>
+                                            <th className="p-6 text-left">إجراءات</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y-2 divide-slate-50">
+                                        {filteredItems.length === 0 ? (
+                                            <tr><td colSpan="6" className="p-24 text-center text-slate-300 font-black uppercase text-xs tracking-widest italic opacity-50">لا توجد بيانات مسجلة في هذه المرحلة</td></tr>
+                                        ) : (
+                                            filteredItems.map(t => (
+                                                <tr key={t.id} className={`${t.isSolid ? 'opacity-30 grayscale pointer-events-none' : 'hover:bg-slate-50/80 transition-all cursor-pointer'}`} onClick={() => { setActiveDetail(t); setEditData(t); setIsEditing(false); }}>
+                                                    <td className="p-6">
+                                                        <div className="font-black text-slate-800 text-base">{t.title}</div>
+                                                        <div className="text-[10px] text-slate-400 mt-1 font-mono font-bold tracking-widest">{t.source} • {t.date}</div>
+                                                    </td>
+                                                    <td className="p-6">
+                                                        <span className={`px-4 py-1.5 rounded-xl text-[11px] font-black border-2 ${activePhase === 'basic' ? 'bg-indigo-50 text-indigo-700 border-indigo-100' : 'bg-teal-50 text-teal-700 border-teal-100'}`}>{t.category}</span>
+                                                    </td>
+                                                    <td className="p-6 text-center">
+                                                        <div className="flex justify-center gap-3">
+                                                            {t.attachment && <Icon name="paperclip" size={18} className="text-indigo-400" />}
+                                                            {t.notes && <Icon name="sticky-note" size={18} className="text-amber-400" />}
+                                                            {!t.attachment && !t.notes && <span className="text-slate-300">-</span>}
+                                                        </div>
+                                                    </td>
+                                                    <td className="p-6 text-center">
+                                                        <div className="flex justify-center gap-0.5">
+                                                            {[1,2,3,4,5].map(s => <Icon key={s} name="star" size={14} className={`${s <= t.efficiency ? 'fill-amber-400 text-amber-400' : 'text-slate-200'}`} />)}
+                                                        </div>
+                                                    </td>
+                                                    <td className="p-6 text-center">
+                                                        <span className={`text-[10px] font-black px-4 py-1.5 rounded-full border-2 ${t.isSolid ? 'text-emerald-600 bg-emerald-50 border-emerald-100' : 'text-blue-600 bg-blue-50 border-blue-100'}`}>{t.isSolid ? 'SOLID' : 'ACTIVE'}</span>
+                                                    </td>
+                                                    <td className="p-6" onClick={(e) => e.stopPropagation()}>
+                                                        <div className="flex justify-end gap-3">
+                                                            <button onClick={() => toggleSolid(t.id)} className="p-2.5 hover:bg-emerald-50 text-slate-300 hover:text-emerald-600 rounded-xl transition border-2 border-transparent hover:border-emerald-100"><Icon name="check-square" size={20} /></button>
+                                                            <button onClick={() => deleteItem(t.id)} className="p-2.5 hover:bg-red-50 text-slate-300 hover:text-red-600 rounded-xl transition border-2 border-transparent hover:border-red-100"><Icon name="trash-2" size={20} /></button>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </main>
+
+                    {/* Advanced Viewer & Editor Modal */}
+                    {activeDetail && (
+                        <div className={`fixed inset-0 z-50 flex items-center justify-center p-0 md:p-6 bg-slate-900/90 backdrop-blur-xl animate-in duration-300`}>
+                            <div className={`bg-white shadow-2xl flex flex-col overflow-hidden transition-all duration-500 border-2 border-white/20 ${isFullScreen ? 'w-full h-full rounded-none' : 'w-full max-w-6xl h-[92vh] rounded-[3rem]'}`}>
+                                
+                                {/* Modal Header */}
+                                <div className={`p-6 border-b-2 flex justify-between items-center ${activePhase === 'basic' ? 'bg-indigo-50/30' : 'bg-teal-50/30'}`}>
+                                    <div className="flex items-center gap-5">
+                                        <div className={`${activePhase === 'basic' ? 'bg-indigo-600 shadow-indigo-200' : 'bg-teal-600 shadow-teal-200'} text-white p-3 rounded-2xl shadow-xl`}>
+                                            <Icon name="eye" size={24} />
+                                        </div>
+                                        <div>
+                                            {isEditing ? (
+                                                <input type="text" className="font-black text-xl text-slate-800 bg-transparent border-b-2 border-indigo-500 outline-none w-full" value={editData.title} onChange={(e) => setEditData({...editData, title: e.target.value})} />
+                                            ) : (
+                                                <h3 className="font-black text-slate-800 text-xl tracking-tight leading-tight">{activeDetail.title}</h3>
+                                            )}
+                                            <div className="flex gap-2 mt-2">
+                                                {isEditing ? (
+                                                    <input type="text" className="text-[10px] font-black text-slate-500 bg-white border rounded px-2" value={editData.category} onChange={(e) => setEditData({...editData, category: e.target.value})} />
+                                                ) : (
+                                                    <span className="text-[10px] font-black text-slate-500 bg-white px-3 py-1 rounded-full border-2 border-slate-100 uppercase tracking-tighter shadow-sm">{activeDetail.category}</span>
+                                                )}
+                                                <span className="text-[10px] font-black text-slate-400 bg-white px-3 py-1 rounded-full border-2 border-slate-100 uppercase tracking-tighter shadow-sm">{activeDetail.source}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="flex items-center gap-3">
+                                        {!isEditing ? (
+                                            <button onClick={() => setIsEditing(true)} className="flex items-center gap-2 p-3 bg-indigo-50 text-indigo-700 rounded-2xl hover:bg-indigo-100 transition font-black text-xs uppercase tracking-widest"><Icon name="edit-3" size={18} /> تعديل</button>
+                                        ) : (
+                                            <button onClick={saveEdit} className="flex items-center gap-2 p-3 bg-emerald-500 text-white rounded-2xl hover:bg-emerald-600 transition font-black text-xs uppercase tracking-widest shadow-lg shadow-emerald-100"><Icon name="save" size={18} /> حفظ التعديل</button>
+                                        )}
+                                        <button onClick={() => setIsFullScreen(!isFullScreen)} className="p-3 bg-slate-100 rounded-2xl transition text-slate-500 hover:text-indigo-600" title={isFullScreen ? "تصغير" : "ملء الشاشة"}><Icon name={isFullScreen ? "minimize-2" : "maximize-2"} size={20} /></button>
+                                        <button onClick={() => { setActiveDetail(null); setIsFullScreen(false); setIsEditing(false); }} className="p-3 bg-red-50 rounded-2xl transition text-red-500 hover:bg-red-100"><Icon name="x" size={24} /></button>
+                                    </div>
+                                </div>
+                                
+                                {/* Modal Content */}
+                                <div className="flex-1 overflow-auto bg-[#fafafa] p-6 md:p-10 space-y-12 custom-scrollbar">
+                                    
+                                    {/* Notes Editor/Viewer */}
+                                    <div className={`${isFullScreen ? 'max-w-5xl mx-auto' : ''} space-y-4`}>
+                                        <h4 className="flex items-center gap-3 font-black text-slate-800 text-xs uppercase tracking-[0.2em] px-2 opacity-60">
+                                            <Icon name="sticky-note" size={20} className="text-amber-500" /> الملاحظات الدراسية
+                                        </h4>
+                                        {isEditing ? (
+                                            <textarea className="w-full bg-white p-8 rounded-[2.5rem] border-2 border-indigo-200 shadow-inner text-slate-700 leading-relaxed text-lg min-h-[250px] outline-none custom-scrollbar" value={editData.notes} onChange={(e) => setEditData({...editData, notes: e.target.value})} />
+                                        ) : (
+                                            <div className="bg-white p-10 rounded-[3rem] border-2 border-slate-100 shadow-sm text-slate-700 leading-relaxed whitespace-pre-wrap text-xl font-medium relative overflow-hidden min-h-[150px]">
+                                                <div className="absolute top-0 right-0 w-24 h-24 bg-amber-50/50 rounded-bl-full pointer-events-none"></div>
+                                                {activeDetail.notes || "لا توجد ملاحظات مسجلة بعد..."}
+                                            </div>
+                                        )}
+                                    </div>
+                                    
+                                    {/* Attachment Viewer */}
+                                    {(activeDetail.attachment || isEditing) && (
+                                        <div className={`${isFullScreen ? 'max-w-6xl mx-auto h-full flex flex-col pb-4' : 'pb-16'} space-y-4`}>
+                                            <h4 className="flex items-center gap-3 font-black text-slate-800 text-xs uppercase tracking-[0.2em] px-2 opacity-60 shrink-0">
+                                                <Icon name="paperclip" size={20} className="text-indigo-500" /> الملفات المرفقة
+                                            </h4>
+                                            
+                                            {isEditing ? (
+                                                <div className="p-10 border-2 border-dashed border-slate-200 rounded-[3rem] flex flex-col items-center justify-center space-y-4 bg-white">
+                                                    <Icon name="file" size={48} className="text-slate-200" />
+                                                    <p className="text-slate-400 font-bold">استبدل الملف المرفق الحالي</p>
+                                                    <input type="file" id="file-edit" className="hidden" onChange={(e) => handleFileChange(e, true)} />
+                                                    <label htmlFor="file-edit" className="px-6 py-2 bg-slate-100 rounded-full cursor-pointer hover:bg-indigo-50 hover:text-indigo-600 transition font-bold text-xs">اختر ملفاً جديداً</label>
+                                                    {editData.attachment && <span className="text-[10px] text-indigo-500 font-bold">{editData.attachment.name}</span>}
+                                                </div>
+                                            ) : activeDetail.attachment ? (
+                                                <div className={`p-2 bg-white rounded-[3rem] border-2 border-slate-100 shadow-xl overflow-hidden flex-1 flex flex-col ${!isFullScreen ? 'min-h-[400px]' : ''}`}>
+                                                    {renderFilePreview(activeDetail.attachment)}
+                                                </div>
+                                            ) : null}
+                                            
+                                            {!isEditing && activeDetail.attachment && (
+                                                <p className="text-center text-[10px] text-slate-400 font-mono font-bold uppercase tracking-widest shrink-0">{activeDetail.attachment.name} • {activeDetail.attachment.size}</p>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {(!activeDetail.notes && !activeDetail.attachment && !isEditing) && (
+                                        <div className="h-full flex flex-col items-center justify-center py-32 text-slate-300 opacity-40">
+                                            <Icon name="alert-triangle" size={64} className="mb-4" />
+                                            <p className="font-bold">لا يوجد محتوى لعرضه هنا.</p>
+                                        </div>
+                                    )}
+                                </div>
+                                
+                                <div className="p-6 border-t-2 bg-white flex justify-end gap-4 shrink-0">
+                                    <button 
+                                        onClick={() => { setActiveDetail(null); setIsFullScreen(false); setIsEditing(false); }} 
+                                        className={`px-16 py-4 text-white rounded-2xl font-black uppercase text-xs tracking-widest shadow-2xl transition active:scale-95 ${activePhase === 'basic' ? 'bg-indigo-600 shadow-indigo-100' : 'bg-teal-600 shadow-teal-100'}`}
+                                    >العودة للسجل</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const Section = ({ title, color, items, onOpen, onSolid, onDelete, activePhase }) => {
+            const bgThemes = {
+                orange: 'bg-orange-500 shadow-orange-100', amber: 'bg-amber-600 shadow-amber-100',
+                emerald: 'bg-emerald-500 shadow-emerald-100', cyan: 'bg-cyan-600 shadow-cyan-100',
+                indigo: 'bg-indigo-700 shadow-indigo-100', teal: 'bg-teal-800 shadow-teal-100'
+            };
+
+            return (
+                <section className="bg-white rounded-[3rem] shadow-sm border-2 border-slate-100 overflow-hidden flex flex-col h-[520px] transition-transform hover:translate-y-[-4px]">
+                    <div className={`${bgThemes[color].split(' ')[0]} text-white p-6 flex justify-between items-center shadow-lg relative overflow-hidden`}>
+                        <div className="absolute top-[-10px] left-[-10px] w-20 h-20 bg-white/10 rounded-full blur-2xl"></div>
+                        <h3 className="font-black text-xs uppercase tracking-[0.2em] flex items-center gap-2 relative z-10">
+                            {title}
+                        </h3>
+                        <span className="bg-white/20 px-4 py-1.5 rounded-full font-black text-xs backdrop-blur-md border border-white/20 relative z-10">
+                            {items.length}
+                        </span>
+                    </div>
+                    <div className="p-5 space-y-5 flex-1 overflow-y-auto custom-scrollbar bg-slate-50/20">
+                        {items.length === 0 ? (
+                            <div className="flex flex-col items-center justify-center h-full opacity-10">
+                                <Icon name="check-circle-2" size={56} className="mb-3 strokeWidth-[1]" />
+                                <p className="text-[10px] font-black uppercase tracking-widest">المكان شاغر حالياً</p>
+                            </div>
+                        ) : (
+                            items.map(item => (
+                                <div key={item.id} className={`group bg-white border-2 p-5 rounded-[2rem] hover:shadow-xl transition-all cursor-pointer relative animate-in zoom-in duration-300 ${activePhase === 'basic' ? 'border-slate-50 hover:border-indigo-200' : 'border-slate-50 hover:border-teal-200'}`} onClick={() => onOpen(item)}>
+                                    <div className="flex justify-between items-start mb-3">
+                                        <h4 className={`font-black text-slate-800 text-sm truncate max-w-[80%] transition-colors leading-relaxed ${activePhase === 'basic' ? 'group-hover:text-indigo-600' : 'group-hover:text-teal-600'}`}>{item.title}</h4>
+                                        <div className="flex gap-2 shrink-0">
+                                            {item.notes && <Icon name="sticky-note" size={16} className="text-amber-400" />}
+                                            {item.attachment && <Icon name="paperclip" size={16} className="text-indigo-400" />}
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center gap-3 mb-4">
+                                        <span className="text-[9px] bg-white text-slate-500 px-3 py-1 rounded-full font-black border-2 border-slate-50 uppercase tracking-tighter shadow-sm">{item.category}</span>
+                                        <div className="flex gap-1">
+                                            {[1,2,3,4,5].map(s => <div key={s} className={`w-2 h-2 rounded-full transition-all ${s <= item.efficiency ? 'bg-amber-400 scale-110 shadow-sm' : 'bg-slate-100'}`}></div>)}
+                                        </div>
+                                    </div>
+                                    <div className="flex justify-between items-center pt-4 border-t-2 border-slate-50 opacity-0 group-hover:opacity-100 transition-all transform translate-y-2 group-hover:translate-y-0">
+                                        <button onClick={(e) => { e.stopPropagation(); onSolid(item.id); }} className="text-[10px] font-black text-emerald-600 bg-emerald-50 px-4 py-1.5 rounded-full hover:bg-emerald-600 hover:text-white transition shadow-sm uppercase tracking-widest">Mark Solid</button>
+                                        <button onClick={(e) => { e.stopPropagation(); onDelete(item.id); }} className="text-[10px] font-black text-slate-200 hover:text-red-500 transition-colors uppercase tracking-widest">حذف</button>
+                                    </div>
+                                </div>
+                            ))
+                        )}
+                    </div>
+                </section>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js')
+            .then(reg => console.log('Service Worker Registered Successfully!'))
+            .catch(err => console.log('Service Worker Registration Failed:', err));
+        });
+      }
+    </script>
+</body>
+</html>
